@@ -1,0 +1,27 @@
+step	decision	reason
+recon	verified map against code	insert() plain; consume/revoke use this.db.transaction(tx) sync better-sqlite3; errorDeclarations counts 76; ERROR_CATALOG has INVITATION_CONSUMED 409 precedent
+how	traced invitation subsystem: contract -> service -> repository(drizzle) -> TInvitation	cap is an invariant of creating a pending invitation; enforcement belongs at the persistence boundary
+architect	arena 2 candidates + cross-judge	A: widen insert to atomic capacity-checked command returning discriminated union. B: keep raw insert + separate capped method
+architect-pick	base = A	cross-judge: A 5/5 on un-bypassable+atomicity; B leaves a reachable raw bypass so <=5 is social not structural
+architect-graft	take B's { behavior: 'immediate' } transaction	BEGIN IMMEDIATE serializes writers unconditionally; default DEFERRED can throw SQLITE_BUSY instead of clean limit-reached
+architect-reject	rejected B's separate public method, raw bypass path, bypass-guarding test	no raw path remains once insert is the capped command; the bypass-guarding test guards nothing
+architect-reject	rejected B's public capacity.ts pure helper	the rule is one comparison count>=limit; a module for it adds a layer without removing branches (Laziness Protocol)
+architect-reject	rejected pending-counter column, DB trigger/CHECK, service-level count, mutex	counter = second source of truth; SQLite cannot express per-group count cap declaratively; service count = TOCTOU; mutex redundant with the write lock
+error-code	INVITATION_LIMIT_REACHED @ 409 (dedicated)	lets web render specific copy; matches INVITATION_CONSUMED precedent; forces web error map to grow via satisfies
+constant	MAX_PENDING_INVITATIONS_PER_ORGANIZATION = 5 in contract invitation/schema.ts	web reads the same number the server enforces
+token	service mints token before insert; discarded on limit-reached	rejected path persists no row and returns no token -> no usable token
+
+proof	unit	contract 7/7, invitation+layout 58/58, web 18/18, repo typecheck exit 0, governance e2e 1/1	all green
+proof	ui-drive	agent-browser on http://localhost:4187 (dev server), org_kd7iknmoualbaq5ze6n5hi2t54	cap copy 'at most 5 pending invitations' + 'N of 5' render; 6th POST -> 409 INVITATION_LIMIT_REACHED; error copy renders in members Alert
+proof	ui-db	.sqlite3 control.sqlite	pending|5 after 6th attempt (no row persisted)
+proof	ui-revoke	revoke via authenticated fetch -> 204; 6th create -> 201 with token; DB pending|5 revoked|1	slot freed
+proof	ui-concurrency	10 concurrent createInvitation fetches on a fresh org	201:5, 409:5; DB pending|5
+deviation	web	kept Create enabled at cap (did NOT disable)	issue: UI check is only feedback, and acceptance requires the API error render clearly; disabling would make the 409 unreachable
+proof	screenshots	/tmp/issue76-shots/{01-before-zero,02-at-cap-five,03-sixth-rejected,04-after-revoke-refill}.png	saved
+ship	commits	48924bd6 contract, 3cb345d0 api, 3e568837 web, 31380fcb docs (pre-rebase)	ordered, each landable
+ship	pr	https://github.com/falentio/cimi/pull/143 opened ready (not draft)	linked issue #76
+babysit	mode	drive	declared before any poll
+babysit	rebase	origin/main be5bb515 (was 55db3b00); no overlap with my files; tests green post-rebase	force-with-lease to own feature branch only
+babysit	ci-fail	run 37807183428 API E2E database-management.e2e.test.ts:608	classified flake/infra: diff touches no installation code; same patch-id passed on 31380fcb; main green; not stale-base
+babysit	ci-rerun	gh run rerun 37807183428 (full workflow, not a job retry)	green; PR CLEAN/MERGEABLE on head 0bd53447
+state	merge-ready	0bd53447e186e59b613e48664fe27676fa2ed0a4	STOP; do not merge until root clean swarm verdict
